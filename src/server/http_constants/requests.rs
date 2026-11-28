@@ -22,8 +22,8 @@ pub enum RequestBuilderError {
 }
 
 pub struct Request {
-    header: RequestHeader,
-    body: String,
+    pub header: RequestHeader,
+    pub body: String,
 }
 
 impl Request {
@@ -36,8 +36,8 @@ impl Request {
 }
 
 pub struct RequestHeader {
-    method: String,
-    path: String,
+    pub method: String,
+    pub path: String,
     entrys: Vec<(String, String)>,
 }
 

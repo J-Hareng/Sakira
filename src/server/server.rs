@@ -1,19 +1,24 @@
-use crate::server::http_constants::requests::*;
+use crate::server::{handler_functions::Router, http_constants::requests::*};
 use log::error;
 use tokio::{
     io::AsyncReadExt,
     net::{TcpListener, TcpStream},
 };
 
-#[derive(Debug)]
+// #[derive(Debug)]
 pub struct Server {
     addr: String,
     port: u16,
+    router: Router,
 }
 
 impl Server {
     pub fn new(addr: String, port: u16) -> Self {
-        Server { addr, port }
+        Server {
+            addr,
+            port,
+            router: Router::new(),
+        }
     }
 
     pub async fn run(&self) {
