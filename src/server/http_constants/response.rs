@@ -1,6 +1,3 @@
-use std::ptr::slice_from_raw_parts;
-
-use log::Level::Error;
 use thiserror::Error;
 
 use crate::server::http_constants::STATUS_OK;
@@ -9,15 +6,44 @@ use crate::server::http_constants::STATUS_OK;
 pub enum HeaderBuilderError {
     #[error("Missing method in request header")]
     MissingMethod,
+
     #[error("Missing HTTP version in request header")]
     MissingVersion,
 }
 
 pub struct Response {
     header: ResponseHeader,
-    body: String,
+    body: Option<String>,
 }
 
+impl Response {
+    pub fn new_empty(status: u16) -> Response {
+        Response {
+            header: ResponseHeader::new_empty(status),
+            body: None,
+        }
+    }
+    pub fn new(status: u16, content_suffix: &str, content: String) -> Response {
+        let mut header = ResponseHeader::new_empty(status);
+        header.set_defaults(content_suffix, content.len());
+        Response {
+            header,
+            body: Some(content),
+        }
+    }
+    pub fn build(&self) -> Vec<u8> {
+        let mut res_bytes = self.header.build();
+        let body_str = self.body.to_owned();
+
+        if body_str.is_none() {
+            return res_bytes;
+        }
+
+        let mut body_build = format!("{}", body_str.unwrap()).as_bytes().to_owned();
+        res_bytes.append(&mut body_build);
+        res_bytes
+    }
+}
 pub struct ResponseHeader {
     status: u16,
     entrys: Vec<(String, String)>,
@@ -62,6 +88,15 @@ impl ResponseHeader {
             self.add_entry((key.to_string(), value.to_string()));
         }
         self.entrys.iter_mut().find(|(k, _)| k == key).unwrap().1 = value.to_string();
+    }
+
+    pub fn build(&self) -> Vec<u8> {
+        let mut buf = format!("HTTP/1.1 {}\r\n", self.status);
+        for (k, v) in &self.entrys {
+            buf = format!("{}{}:{}\r\n", buf, k, v);
+        }
+        buf = format!("{}\r\n", buf);
+        buf.as_bytes().to_owned()
     }
 }
 

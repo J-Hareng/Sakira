@@ -23,15 +23,16 @@ pub enum RequestBuilderError {
 
 pub struct Request {
     pub header: RequestHeader,
-    pub body: String,
+    pub body: Option<String>,
 }
 
 impl Request {
-    pub fn new(header: RequestHeader, body: String) -> Self {
+    pub fn new(header: RequestHeader, body: Option<String>) -> Self {
         Request { header, body }
     }
+
     pub fn has_body(&self) -> bool {
-        !self.body.is_empty()
+        !self.body.is_none()
     }
 }
 
@@ -77,6 +78,14 @@ impl RequestHeader {
             path.unwrap().to_string(),
             entrys,
         ))
+    }
+    pub fn get_entry(&self, name: &str) -> Option<&str> {
+        for entry in &self.entrys {
+            if entry.0 == name {
+                return Some(&entry.1);
+            }
+        }
+        None
     }
 
     fn split_entry(s: &str) -> (String, String) {

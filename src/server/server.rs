@@ -1,5 +1,9 @@
-use crate::server::{handler_functions::Router, http_constants::requests::*};
+use crate::server::{
+    http_constants::requests::{self, *},
+    router::Router,
+};
 use log::error;
+use std::sync::Arc;
 use tokio::{
     io::AsyncReadExt,
     net::{TcpListener, TcpStream},
@@ -9,7 +13,7 @@ use tokio::{
 pub struct Server {
     addr: String,
     port: u16,
-    router: Router,
+    router: Arc<Router>,
 }
 
 impl Server {
@@ -17,7 +21,7 @@ impl Server {
         Server {
             addr,
             port,
-            router: Router::new(),
+            router: Arc::new(Router::new()),
         }
     }
 
@@ -28,28 +32,31 @@ impl Server {
     async fn listen(&self) {
         let addr: String = format!("{}:{}", self.addr, self.port);
         let tcp_listener = TcpListener::bind(&addr).await;
+
+        let r = self.router.clone();
+
         match tcp_listener {
             Err(e) => error!("Error while creating tcp listener: {:?}", e),
             Ok(tcp_listener) => {
                 log::info!("Server started on: {}", addr);
-                socket_dispatcher(tcp_listener).await
+                socket_dispatcher(tcp_listener, r).await
             }
         }
     }
 }
 
-async fn socket_dispatcher(tcp: TcpListener) {
+async fn socket_dispatcher(tcp: TcpListener, r: Arc<Router>) {
     loop {
         match tcp.accept().await {
             Err(e) => error!("Error while accepting tcp connection: {:?}", e),
             Ok((stream, _)) => {
-                tokio::spawn(handle_raw_connection(stream));
+                tokio::spawn(handle_raw_connection(stream, r.clone()));
             }
         }
     }
 }
 
-async fn handle_raw_connection(mut stream: TcpStream) {
+async fn handle_raw_connection(mut stream: TcpStream, r: Arc<Router>) {
     log::debug!("Accepted connection from {:?}", stream.peer_addr().unwrap());
     let option_request = build_request(&mut stream).await;
     if option_request.is_none() {
@@ -57,26 +64,68 @@ async fn handle_raw_connection(mut stream: TcpStream) {
         return;
     }
     let request = option_request.unwrap();
+    log::debug!("Routing now");
+    r.route(request, stream);
 }
 
 async fn build_request(stream: &mut TcpStream) -> Option<Request> {
     let mut raw_request = "".to_string();
-    let res = stream.read_to_string(&mut raw_request).await;
 
-    if res.is_err() {
-        log::error!("Failed to read header");
-        return None;
+    // let res = stream.read_to_string(&mut raw_request).await;
+
+    let mut buffer = [0u8; 4096];
+    let mut raw_header = String::new();
+
+    loop {
+        match stream.read(&mut buffer).await {
+            Ok(0) => return None,
+            Ok(n) => {
+                raw_header.push_str(&String::from_utf8_lossy(&buffer[..n]));
+                if raw_header.contains("\r\n\r\n") {
+                    break;
+                }
+            }
+            Err(e) => {
+                log::error!("Failed to read header: {}", e);
+                return None;
+            }
+        }
     }
 
-    let mut raw_sliced = raw_request.split("\r\n\r\n");
-    let raw_hadder = raw_sliced.next().unwrap().trim_end();
-    let raw_body = raw_sliced.next().unwrap().trim();
-
-    let header = RequestHeader::new_from_bytes(raw_hadder);
-    if header.is_err() {
+    let header_wrapped = RequestHeader::new_from_bytes(raw_header.trim_end());
+    if header_wrapped.is_err() {
         log::error!("Failed to parse header");
         return None;
     }
-    let requset = Request::new(header.unwrap(), raw_body.to_string());
-    Some(requset)
+    let header = header_wrapped.unwrap();
+    let body_len = header
+        .get_entry("Content-Length")
+        .unwrap_or("0")
+        .parse::<usize>()
+        .unwrap_or(0);
+
+    if body_len == 0 {
+        let requests = Request::new(header, None);
+        return Some(requests);
+    }
+
+    let mut body_buffer = vec![0u8; body_len];
+    let mut total_read = 0;
+
+    while total_read < body_len {
+        match stream.read(&mut body_buffer[total_read..]).await {
+            Ok(0) => return None,
+            Ok(n) => {
+                total_read += n;
+            }
+            Err(e) => {
+                log::error!("Failed to read body: {}", e);
+                return None;
+            }
+        }
+    }
+
+    let body = String::from_utf8_lossy(&body_buffer).to_string();
+    let request = Request::new(header, Some(body));
+    Some(request)
 }
