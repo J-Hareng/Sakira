@@ -1,6 +1,8 @@
+use std::io::SeekFrom::Start;
+
 use thiserror::Error;
 
-use crate::server::http_constants::STATUS_OK;
+use crate::server::http_constants::status::{self, HttpStatus};
 
 #[derive(Error, Debug)]
 pub enum HeaderBuilderError {
@@ -12,18 +14,42 @@ pub enum HeaderBuilderError {
 }
 
 pub struct Response {
-    header: ResponseHeader,
-    body: Option<String>,
+    pub header: ResponseHeader,
+    body: Option<Vec<u8>>,
 }
 
 impl Response {
-    pub fn new_empty(status: u16) -> Response {
+    pub fn new_empty(status: HttpStatus) -> Response {
         Response {
             header: ResponseHeader::new_empty(status),
             body: None,
         }
     }
-    pub fn new(status: u16, content_suffix: &str, content: String) -> Response {
+    pub fn set_body(&mut self, body: Vec<u8>) -> Option<usize> {
+        if !self.body.is_none() {
+            None
+        } else {
+            let len = body.len();
+            self.body = Some(body);
+            Some(len)
+        }
+    }
+
+    pub fn update_status(&mut self, status: HttpStatus) {
+        self.header.status = status;
+    }
+
+    pub fn update_body(&mut self, content_suffix: &str, content: Vec<u8>) {
+        self.header
+            .update_fields("Content-Length", &content.len().to_string());
+        self.header.update_fields(
+            "Content-Type",
+            &get_content_type_from_extension(content_suffix),
+        );
+        self.body = Some(content);
+    }
+
+    pub fn new(status: HttpStatus, content_suffix: &str, content: Vec<u8>) -> Response {
         let mut header = ResponseHeader::new_empty(status);
         header.set_defaults(content_suffix, content.len());
         Response {
@@ -31,26 +57,26 @@ impl Response {
             body: Some(content),
         }
     }
+
     pub fn build(&self) -> Vec<u8> {
         let mut res_bytes = self.header.build();
-        let body_str = self.body.to_owned();
+        let body_wrapped = self.body.to_owned();
 
-        if body_str.is_none() {
+        if body_wrapped.is_none() {
             return res_bytes;
         }
 
-        let mut body_build = format!("{}", body_str.unwrap()).as_bytes().to_owned();
-        res_bytes.append(&mut body_build);
+        res_bytes.append(&mut body_wrapped.unwrap());
         res_bytes
     }
 }
 pub struct ResponseHeader {
-    status: u16,
+    status: HttpStatus,
     entrys: Vec<(String, String)>,
 }
 
 impl ResponseHeader {
-    pub fn new_empty(status: u16) -> ResponseHeader {
+    pub fn new_empty(status: HttpStatus) -> ResponseHeader {
         ResponseHeader {
             status,
             entrys: Vec::new(),
@@ -59,7 +85,7 @@ impl ResponseHeader {
 
     pub fn new_empty_ok() -> ResponseHeader {
         ResponseHeader {
-            status: STATUS_OK,
+            status: status::STATUS_OK,
             entrys: Vec::new(),
         }
     }
@@ -70,13 +96,18 @@ impl ResponseHeader {
 
     pub fn set_defaults(&mut self, content_suffix: &str, content_length: usize) {
         self.add_entry((
-            String::from("content_type"),
+            String::from("Content-Type"),
             get_content_type_from_extension(content_suffix),
         ));
         self.add_entry((
-            String::from("content_length"),
+            String::from("Content-Length"),
             format!("{}", content_length),
         ));
+        self.add_entry((
+            String::from("X-Content-Type-Options"),
+            String::from("nosniff"),
+        ));
+        self.add_entry((String::from("Connection"), String::from("close")));
     }
 
     pub fn field_exists(&self, key: &str) -> bool {
@@ -91,26 +122,36 @@ impl ResponseHeader {
     }
 
     pub fn build(&self) -> Vec<u8> {
-        let mut buf = format!("HTTP/1.1 {}\r\n", self.status);
+        let mut start = self.status.raw.to_vec();
+
+        let mut buf = String::new();
         for (k, v) in &self.entrys {
-            buf = format!("{}{}:{}\r\n", buf, k, v);
+            buf = format!("{}{}: {}\r\n", buf, k, v);
         }
+
         buf = format!("{}\r\n", buf);
-        buf.as_bytes().to_owned()
+
+        start.append(&mut buf.as_bytes().to_vec());
+        start
     }
 }
 
 fn get_content_type_from_extension(extension: &str) -> String {
+    log::debug!("got {}", extension);
     match extension {
-        "html" => "text/html".to_string(),
-        "css" => "text/css".to_string(),
-        "js" => "application/javascript".to_string(),
-        "json" => "application/json".to_string(),
+        "html" => "text/html; charset=utf-8".to_string(),
+        "css" => "text/css; charset=utf-8".to_string(),
+        "js" => "application/javascript; charset=utf-8".to_string(),
+        "json" => "application/json; charset=utf-8".to_string(),
         "png" => "image/png".to_string(),
+        "ico" => "image/ico".to_string(),
         "jpg" => "image/jpeg".to_string(),
         "gif" => "image/gif".to_string(),
         "svg" => "image/svg+xml".to_string(),
         "txt" => "text/plain".to_string(),
-        _ => "application/octet-stream".to_string(),
+        _ => {
+            log::debug!("Unknown content type: {}", extension);
+            "application/octet-stream".to_string()
+        }
     }
 }

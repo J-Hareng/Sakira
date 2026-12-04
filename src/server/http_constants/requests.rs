@@ -1,3 +1,4 @@
+use log::debug;
 use thiserror::Error;
 
 //"GET /index.html HTTP/1.1\r\n
@@ -72,6 +73,12 @@ impl RequestHeader {
         let entrys = sliced_req
             .map(RequestHeader::split_entry)
             .collect::<Vec<(String, String)>>();
+
+        if path.unwrap().contains(".js") {
+            for el in &entrys {
+                log::debug!("{}:{}", el.0, el.1)
+            }
+        }
 
         Ok(RequestHeader::new(
             method.to_string(),

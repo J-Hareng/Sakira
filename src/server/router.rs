@@ -37,7 +37,7 @@ impl Router {
         let mut map = HashMap::new();
         map.insert(
             STATIC_FILE_HASH_NAME.to_string(),
-            routes::statics::handleFile(),
+            routes::serve_files::serve_file(),
         );
         Router { func_map: map }
     }

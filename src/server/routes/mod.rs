@@ -1,1 +1,1 @@
-pub mod statics;
+pub mod serve_files;
